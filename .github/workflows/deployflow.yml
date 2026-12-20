@@ -17,11 +17,11 @@ permissions:
   contents: read
 
 env:
-  DEPLOYFLOW_PROJECT_ID: 'de167875-b98c-42bb-aa1f-5f09b9dc9499'
+  DEPLOYFLOW_PROJECT_ID: '050d57c4-39d7-4f0f-9b27-945a5e5f2b90'
   DEPLOYFLOW_API_URL: ${{ secrets.DEPLOYFLOW_API_URL }}
   DEPLOYFLOW_CALLBACK_TOKEN: ${{ secrets.DEPLOYFLOW_CALLBACK_TOKEN }}
-  APP_NAME: 'df-deployflow-node-demo-qne8'
-  IMAGE_NAME: 'deployflow-node-demo-qne8'
+  APP_NAME: 'df-deployflow-node-demo-dvux'
+  IMAGE_NAME: 'deployflow-node-demo-dvux'
   AZURE_RESOURCE_GROUP: 'rg-deployflow-staging'
   AZURE_ACA_ENV: 'deployflow-aca-env'
   AZURE_ACR_NAME: 'deployflow26'
