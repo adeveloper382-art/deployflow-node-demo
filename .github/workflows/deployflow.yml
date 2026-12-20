@@ -129,22 +129,35 @@ jobs:
           ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
           FULL_IMAGE: ${{ steps.acr.outputs.full_image }}
         run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-          NEW_SUFFIX="sha-${SHORT_SHA}-${GITHUB_RUN_NUMBER}"
-
-          # Record the revision currently serving traffic before deploying.
-          PREV_REV=$(az containerapp ingress traffic show \
-            --name "${APP_NAME}" \
-            --resource-group "${AZURE_RESOURCE_GROUP}" \
-            --query "[0].revisionName" -o tsv 2>/dev/null || echo "")
+          # One active revision at a time: works in express and regular Container Apps
+          # environments. A failed health check restores the previous image.
+          app_query() {
+            az containerapp show --name "${APP_NAME}" --resource-group "${AZURE_RESOURCE_GROUP}" \
+              --query "$1" -o tsv 2>/dev/null || echo ""
+          }
+          set_image() {
+            az containerapp update --name "${APP_NAME}" --resource-group "${AZURE_RESOURCE_GROUP}" \
+              --image "$1" --output none
+          }
+          PREV_IMAGE=$(app_query "properties.template.containers[0].image")
 
           if [ -n "${ROLLBACK_REVISION}" ]; then
-            az containerapp ingress traffic set \
-              --name "${APP_NAME}" \
-              --resource-group "${AZURE_RESOURCE_GROUP}" \
-              --revision-weight "${ROLLBACK_REVISION}=100"
+            # Accepts an image reference, or a revision name whose image is restored.
+            case "${ROLLBACK_REVISION}" in
+              */*) TARGET_IMAGE="${ROLLBACK_REVISION}" ;;
+              *) TARGET_IMAGE=$(az containerapp revision show --name "${APP_NAME}" \
+                   --resource-group "${AZURE_RESOURCE_GROUP}" --revision "${ROLLBACK_REVISION}" \
+                   --query "properties.template.containers[0].image" -o tsv 2>/dev/null || echo "") ;;
+            esac
+            if [ -z "${TARGET_IMAGE}" ]; then
+              echo "::error::Could not find an image for ${ROLLBACK_REVISION}."
+              exit 1
+            fi
+            echo "Rolling back to ${TARGET_IMAGE}"
+            set_image "${TARGET_IMAGE}"
             echo "status=ROLLED_BACK" >> "$GITHUB_OUTPUT"
-            echo "revision=${ROLLBACK_REVISION}" >> "$GITHUB_OUTPUT"
+            echo "revision=$(app_query properties.latestRevisionName)" >> "$GITHUB_OUTPUT"
+            echo "app_url=https://$(app_query properties.configuration.ingress.fqdn)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -157,7 +170,7 @@ jobs:
           SECRET_ARGS=()
           ENV_ARGS=("GIT_SHA=${GITHUB_SHA}")
 
-          if ! az containerapp show --name "${APP_NAME}" --resource-group "${AZURE_RESOURCE_GROUP}" >/dev/null 2>&1; then
+          if [ -z "${PREV_IMAGE}" ]; then
             CREATE_SECRETS=()
             if [ ${#SECRET_ARGS[@]} -gt 0 ]; then CREATE_SECRETS=(--secrets "${SECRET_ARGS[@]}"); fi
             az containerapp create \
@@ -172,88 +185,71 @@ jobs:
               --ingress external \
               --min-replicas 0 \
               --max-replicas 1 \
-              --revision-suffix "${NEW_SUFFIX}" \
               "${CREATE_SECRETS[@]}" \
-              --env-vars "${ENV_ARGS[@]}"
-            az containerapp revision set-mode \
-              --name "${APP_NAME}" \
-              --resource-group "${AZURE_RESOURCE_GROUP}" \
-              --mode multiple
+              --env-vars "${ENV_ARGS[@]}" \
+              --output none
           else
-            az containerapp revision set-mode \
-              --name "${APP_NAME}" \
-              --resource-group "${AZURE_RESOURCE_GROUP}" \
-              --mode multiple
             az containerapp registry set \
               --name "${APP_NAME}" \
               --resource-group "${AZURE_RESOURCE_GROUP}" \
               --server "${AZURE_ACR_NAME}.azurecr.io" \
               --username "${ACR_USER}" \
-              --password "${ACR_PASS}"
+              --password "${ACR_PASS}" \
+              --output none
             if [ ${#SECRET_ARGS[@]} -gt 0 ]; then
               az containerapp secret set \
                 --name "${APP_NAME}" \
                 --resource-group "${AZURE_RESOURCE_GROUP}" \
-                --secrets "${SECRET_ARGS[@]}"
+                --secrets "${SECRET_ARGS[@]}" \
+                --output none
             fi
             az containerapp update \
               --name "${APP_NAME}" \
               --resource-group "${AZURE_RESOURCE_GROUP}" \
               --image "${FULL_IMAGE}" \
-              --revision-suffix "${NEW_SUFFIX}" \
-              --set-env-vars "${ENV_ARGS[@]}"
+              --set-env-vars "${ENV_ARGS[@]}" \
+              --output none
           fi
 
-          NEW_REV="${APP_NAME}--${NEW_SUFFIX}"
-          if [ -n "${PREV_REV}" ] && [ "${PREV_REV}" != "${NEW_REV}" ]; then
-            # Keep all traffic on the previous healthy revision while probing the new one.
-            az containerapp ingress traffic set \
-              --name "${APP_NAME}" \
-              --resource-group "${AZURE_RESOURCE_GROUP}" \
-              --revision-weight "${PREV_REV}=100" "${NEW_REV}=0"
-          fi
+          APP_FQDN=$(app_query properties.configuration.ingress.fqdn)
+          echo "app_url=https://${APP_FQDN}" >> "$GITHUB_OUTPUT"
 
-          REV_FQDN=$(az containerapp revision show \
-            --name "${APP_NAME}" \
-            --resource-group "${AZURE_RESOURCE_GROUP}" \
-            --revision "${NEW_REV}" \
-            --query "properties.fqdn" -o tsv)
-
+          # Healthy = a revision running the new image, and the health path returns HTTP 200.
           HEALTH_OK="false"
           for i in $(seq 1 18); do
-            CODE=$(curl -s -o /dev/null -w "%{http_code}" "https://${REV_FQDN}${HEALTH_PATH}" || echo "000")
-            echo "Health probe attempt ${i}/18 -> HTTP ${CODE}"
-            if [ "${CODE}" = "200" ]; then
-              HEALTH_OK="true"
+            STATE=$(az containerapp revision list --name "${APP_NAME}" --resource-group "${AZURE_RESOURCE_GROUP}" \
+              --query "[?properties.template.containers[0].image=='${FULL_IMAGE}'] | [0].properties.runningState" \
+              -o tsv 2>/dev/null || echo "")
+            CODE=$(curl -s -m 20 -o /dev/null -w "%{http_code}" "https://${APP_FQDN}${HEALTH_PATH}" || echo "000")
+            echo "Health check ${i}/18: revision ${STATE:-starting}, HTTP ${CODE}"
+            if [ "${STATE}" = "Failed" ]; then
               break
             fi
+            case "${STATE}" in
+              Running*|"")
+                if [ "${CODE}" = "200" ]; then
+                  HEALTH_OK="true"
+                  break
+                fi
+                ;;
+            esac
             sleep 10
           done
 
-          APP_FQDN=$(az containerapp show --name "${APP_NAME}" --resource-group "${AZURE_RESOURCE_GROUP}" --query "properties.configuration.ingress.fqdn" -o tsv)
-          echo "app_url=https://${APP_FQDN}" >> "$GITHUB_OUTPUT"
-          echo "revision=${NEW_REV}" >> "$GITHUB_OUTPUT"
-
           if [ "${HEALTH_OK}" = "true" ]; then
-            az containerapp ingress traffic set \
-              --name "${APP_NAME}" \
-              --resource-group "${AZURE_RESOURCE_GROUP}" \
-              --revision-weight "${NEW_REV}=100"
             echo "status=SUCCESS" >> "$GITHUB_OUTPUT"
+            echo "revision=$(app_query properties.latestRevisionName)" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Health check on ${HEALTH_PATH} did not return HTTP 200; rolling traffic back to ${PREV_REV:-none}."
-            if [ -n "${PREV_REV}" ]; then
-              az containerapp ingress traffic set \
-                --name "${APP_NAME}" \
-                --resource-group "${AZURE_RESOURCE_GROUP}" \
-                --revision-weight "${PREV_REV}=100"
+            echo "::error::Health check on ${HEALTH_PATH} did not return HTTP 200 for the new image."
+            if [ -n "${PREV_IMAGE}" ]; then
+              echo "Restoring the previous image ${PREV_IMAGE}"
+              set_image "${PREV_IMAGE}"
+              echo "status=ROLLED_BACK" >> "$GITHUB_OUTPUT"
+              echo "restored_revision=$(app_query properties.latestRevisionName)" >> "$GITHUB_OUTPUT"
+            else
+              echo "status=FAILED" >> "$GITHUB_OUTPUT"
             fi
-            az containerapp revision deactivate \
-              --name "${APP_NAME}" \
-              --resource-group "${AZURE_RESOURCE_GROUP}" \
-              --revision "${NEW_REV}" || true
-            echo "status=ROLLED_BACK" >> "$GITHUB_OUTPUT"
-            echo "restored_revision=${PREV_REV}" >> "$GITHUB_OUTPUT"
+            echo "revision=$(app_query properties.latestRevisionName)" >> "$GITHUB_OUTPUT"
             exit 1
           fi
 
