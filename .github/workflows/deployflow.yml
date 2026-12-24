@@ -17,11 +17,11 @@ permissions:
   contents: read
 
 env:
-  DEPLOYFLOW_PROJECT_ID: '050d57c4-39d7-4f0f-9b27-945a5e5f2b90'
+  DEPLOYFLOW_PROJECT_ID: '74f1479c-4cfd-4c87-8a9e-393a519b90a2'
   DEPLOYFLOW_API_URL: ${{ secrets.DEPLOYFLOW_API_URL }}
   DEPLOYFLOW_CALLBACK_TOKEN: ${{ secrets.DEPLOYFLOW_CALLBACK_TOKEN }}
-  APP_NAME: 'df-deployflow-node-demo-dvux'
-  IMAGE_NAME: 'deployflow-node-demo-dvux'
+  APP_NAME: 'df-demo-pi2p'
+  IMAGE_NAME: 'demo-pi2p'
   AZURE_RESOURCE_GROUP: 'rg-deployflow-staging'
   AZURE_ACA_ENV: 'deployflow-aca-env'
   AZURE_ACR_NAME: 'deployflow26'
