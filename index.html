@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>BMI Calculator</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #16243a; --muted: #56647a; --line: #cfd8e3; --accent: #1259c3;
+        --under: #4a9fd8; --healthy: #2f9e6b; --over: #e5a52b; --obese: #d3573f;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+             justify-content: center; gap: 1.25rem; padding: 1.5rem 1rem;
+             font: 1rem/1.5 system-ui, sans-serif; background: #eef3f8; color: var(--ink); }
+      main { width: 100%; max-width: 52rem; background: #fff; border: 1px solid var(--line);
+             border-radius: 14px; display: grid; grid-template-columns: 1fr 1fr; }
+      form, .result { padding: 2rem; min-width: 0; }
+      .result { border-left: 1px solid var(--line); display: flex; flex-direction: column; justify-content: center; }
+      h1 { font-size: 1.6rem; line-height: 1.2; margin: 0 0 1.5rem; }
+      fieldset { border: 0; padding: 0; margin: 0 0 1.25rem; min-width: 0; }
+      legend { display: block; padding: 0; margin-bottom: .4rem; font-weight: 600; }
+      .units { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 8px; }
+      .units label { position: relative; text-align: center; padding: .6rem; cursor: pointer; border-radius: 7px; }
+      .units input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+      .units label:has(:checked) { background: var(--accent); color: #fff; font-weight: 600; }
+      .units label:has(:focus-visible) { outline: 3px solid #8db7f2; outline-offset: 2px; }
+      .row { display: flex; gap: .75rem; }
+      .field { flex: 1; min-width: 0; display: flex; align-items: center; border: 1px solid #8593a6; border-radius: 8px; }
+      .field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px #c5daf8; }
+      .field input { flex: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: none; color: inherit;
+                     font: inherit; font-size: 1.2rem; padding: .65rem .8rem; }
+      .field span { padding-right: .8rem; color: var(--muted); }
+      [hidden] { display: none !important; }
+      .hint, .note, footer { font-size: .875rem; color: var(--muted); }
+      .hint { margin: 0; }
+      .value { font-size: 4.5rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+      .category { font-size: 1.25rem; font-weight: 600; margin: .5rem 0 1.75rem; }
+      .scale { position: relative; padding-top: 16px; }
+      .bar { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; }
+      .marker { position: absolute; top: 0; left: 0; transform: translateX(-50%); transition: left .25s ease-out;
+                border: 7px solid transparent; border-top: 10px solid var(--ink); border-bottom: 0; }
+      .ticks { position: relative; height: 1.5rem; font-size: .8rem; color: var(--muted); }
+      .ticks span { position: absolute; transform: translateX(-50%); }
+      .range { margin: 1rem 0 0; }
+      .note { margin: 1.25rem 0 0; }
+      footer { text-align: center; }
+      @media (max-width: 42rem) {
+        main { grid-template-columns: 1fr; }
+        form, .result { padding: 1.5rem; }
+        .result { border-left: 0; border-top: 1px solid var(--line); }
+      }
+      @media (prefers-reduced-motion: reduce) { .marker { transition: none; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <form id="form" novalidate>
+        <h1>BMI Calculator</h1>
+        <fieldset>
+          <legend>Units</legend>
+          <div class="units">
+            <label><input type="radio" name="units" value="metric" checked />Metric</label>
+            <label><input type="radio" name="units" value="imperial" />Imperial</label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Height</legend>
+          <div class="row" data-units="metric">
+            <div class="field"><input id="cm" type="number" inputmode="decimal" step="any" min="0" aria-label="Height in centimetres" /><span>cm</span></div>
+          </div>
+          <div class="row" data-units="imperial" hidden>
+            <div class="field"><input id="ft" type="number" inputmode="numeric" step="any" min="0" aria-label="Height, feet" /><span>ft</span></div>
+            <div class="field"><input id="in" type="number" inputmode="decimal" step="any" min="0" aria-label="Height, inches" /><span>in</span></div>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Weight</legend>
+          <div class="row" data-units="metric">
+            <div class="field"><input id="kg" type="number" inputmode="decimal" step="any" min="0" aria-label="Weight in kilograms" /><span>kg</span></div>
+          </div>
+          <div class="row" data-units="imperial" hidden>
+            <div class="field"><input id="lb" type="number" inputmode="decimal" step="any" min="0" aria-label="Weight in pounds" /><span>lb</span></div>
+          </div>
+        </fieldset>
+        <p class="hint" id="hint"></p>
+      </form>
+
+      <section class="result" aria-label="Your result">
+        <div aria-live="polite" aria-atomic="true">
+          <div class="value" id="value">–</div>
+          <div class="category" id="category">Enter your height and weight</div>
+        </div>
+        <div class="scale" aria-hidden="true">
+          <div class="marker" id="marker" hidden></div>
+          <div class="bar" id="bar"></div>
+          <div class="ticks" id="ticks"></div>
+        </div>
+        <p class="range" id="range" hidden></p>
+        <p class="note">For adults aged 20 and over. BMI is a screening measure: it doesn't account for muscle, age or pregnancy, and isn't a diagnosis.</p>
+      </section>
+    </main>
+    <footer>Deployed with DeployFlow · Node {{NODE}} · commit {{COMMIT}}</footer>
+
+    <script type="module">
+      import { calculateBmi, CATEGORIES, LIMITS } from '/bmi.js';
+
+      const $ = (id) => document.getElementById(id);
+      const CM_PER_IN = 2.54;
+      const KG_PER_LB = 0.45359237;
+      const SCALE = [15, 40];
+      const percent = (bmi) => Math.min(100, Math.max(0, ((bmi - SCALE[0]) / (SCALE[1] - SCALE[0])) * 100));
+      const read = (id) => ($(id).value === '' ? NaN : Number($(id).value));
+      const show = (n) => (Number.isFinite(n) ? String(Math.round(n * 10) / 10) : '');
+
+      // Exact metric values are kept here so switching units never loses precision.
+      const body = { cm: NaN, kg: NaN };
+      let units = 'metric';
+
+      let from = SCALE[0];
+      for (const { id, max } of CATEGORIES) {
+        const to = Math.min(max, SCALE[1]);
+        const segment = document.createElement('div');
+        segment.style.cssText = `flex: ${to - from} 0 0; background: var(--${id})`;
+        $('bar').append(segment);
+        if (max !== Infinity) {
+          const tick = document.createElement('span');
+          tick.textContent = max;
+          tick.style.left = `${percent(max)}%`;
+          $('ticks').append(tick);
+        }
+        from = to;
+      }
+
+      function render() {
+        const result = calculateBmi(body.cm, body.kg);
+        const outside = (key) => Number.isFinite(body[key]) && (body[key] < LIMITS[key][0] || body[key] > LIMITS[key][1]);
+        const metric = units === 'metric';
+        const hints = [];
+        if (outside('cm')) hints.push(metric ? 'Height must be 100 to 250 cm.' : 'Height must be about 3 ft 4 in to 8 ft 2 in.');
+        if (outside('kg')) hints.push(metric ? 'Weight must be 20 to 350 kg.' : 'Weight must be about 45 to 771 lb.');
+        $('hint').textContent = hints.join(' ');
+
+        $('value').textContent = result ? result.bmi.toFixed(1) : '–';
+        $('category').textContent = result ? result.category.label
+          : hints.length ? 'Check your height and weight' : 'Enter your height and weight';
+        $('marker').hidden = $('range').hidden = !result;
+        if (!result) return;
+        $('marker').style.left = `${percent(result.bmi)}%`;
+        const [low, high] = result.healthyKg.map((kg) => (metric ? kg : kg / KG_PER_LB).toFixed(1));
+        $('range').textContent = `Healthy weight for your height: ${low} to ${high} ${metric ? 'kg' : 'lb'}`;
+      }
+
+      function switchUnits(next) {
+        units = next;
+        for (const row of document.querySelectorAll('[data-units]')) row.hidden = row.dataset.units !== units;
+        if (units === 'metric') {
+          $('cm').value = show(body.cm);
+          $('kg').value = show(body.kg);
+        } else {
+          const inches = Math.round((body.cm / CM_PER_IN) * 10) / 10;
+          $('ft').value = show(Math.floor(inches / 12));
+          $('in').value = show(inches % 12);
+          $('lb').value = show(body.kg / KG_PER_LB);
+        }
+      }
+
+      $('form').addEventListener('submit', (event) => event.preventDefault());
+      $('form').addEventListener('input', ({ target }) => {
+        if (target.name === 'units') switchUnits(target.value);
+        else if (target.id === 'cm') body.cm = read('cm');
+        else if (target.id === 'kg') body.kg = read('kg');
+        else if (target.id === 'lb') body.kg = read('lb') * KG_PER_LB;
+        else body.cm = (read('ft') * 12 + (read('in') || 0)) * CM_PER_IN;
+        render();
+      });
+
+      // Browsers may restore form values on reload; start from a known state.
+      $('form').reset();
+    </script>
+  </body>
+</html>

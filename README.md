@@ -1,8 +1,8 @@
 # deployflow-node-demo
 
-A dependency-free Node.js app for testing DeployFlow one-click deploys.
+A BMI calculator: a dependency-free Node.js app for testing DeployFlow one-click deploys.
 
-- `GET /` landing page
+- `GET /` BMI calculator (metric and imperial)
 - `GET /health` health check (returns HTTP 200)
 - `GET /api/hello?name=you` small JSON API
 
